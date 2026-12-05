@@ -97,12 +97,20 @@
     float3 bulge = float3(1, 0.8f, 0.56f) * (exp(-bd * 15) * 2.6f + exp(-bd * 6) * 0.3f) + float3(1, 0.93f, 0.8f) * exp(-far2 * 2600) * 2;
     float ahead = g_smoothstep(-0.16f, 0.16f, tp - tc);
     float3 sum = bulge * ahead; float T = 1; bool mid = false;
-    const int L = 30; const float H = 0.13f; float dl = 2 * H / L / gr;
-    for (int i = 0; i < L; i++) {
-      float f = (i + jit) / L * 2 - 1; float h = -side * H * f * (0.35f + 0.65f * abs(f));   // closer together near the middle
-      float wt = (0.35f + 1.3f * abs(f)) * dl;
-      if (!mid && f > 0) { mid = true; sum += T * bulge * (1 - ahead); }
-      float3 p = ro + rd * ((h - on) / (rn < 0 ? min(rn, -0.1f) : max(rn, 0.1f)));
+    // March along the ray where it is inside both the disc's slab and the ball round it, with samples closer
+    // together where it crosses the middle plane. (Bending grazing rays to a fixed angle drew long streaks.)
+    const int L = 30; const float H = 0.13f; float sr = 1e-4f * (rn < 0 ? -1 : 1);
+    float tA = (side * H - on) / (rn + sr), tB = (-side * H - on) / (rn + sr), ch = sqrt(max(1.69f - far2, 0.0f));
+    if (abs(rn) < 1e-3f) { tA = -1e9f; tB = 1e9f; }
+    float t0 = max(min(tA, tB), tc - ch), t1 = min(max(tA, tB), tc + ch); bool split = tp > t0 && tp < t1;
+    for (int i = 0; i < L && t1 > t0; i++) {
+      float u = (i + jit) / L, t, dt;
+      if (split) { float x = u < 0.5f ? 1 - 2 * u : 2 * u - 1, span = u < 0.5f ? tp - t0 : t1 - tp;
+        t = tp + (u < 0.5f ? -1 : 1) * span * x * (0.35f + 0.65f * x); dt = span * (0.35f + 1.3f * x) * 2 / L; }
+      else { t = mix(t0, t1, u); dt = (t1 - t0) / L; }
+      float wt = dt, h = on + rn * t;
+      if (!mid && t > tp) { mid = true; sum += T * bulge * (1 - ahead); }
+      float3 p = ro + rd * t;
       float2 x = float2(dot(p, U), dot(p, V)); float r = length(x);
       if (r > 1.3f) { continue; }
       float phi = atan2(x.y, x.x) + spin, lr = log(r + 0.03f), w = arms * phi - pitch * lr;
