@@ -1153,7 +1153,8 @@ function shipAng(key: number): vec3 {
 
 // Shuttles leave the starship's hangar in waves, one every 52 s. In some waves the
 // four form up in a diamond below the ship and then fly on ahead of it together;
-// in others each one turns its own way and burns off alone.
+// in others they leave one at a time, well apart, each turning its own way (never
+// more than about 57 degrees off the ship's heading) and burning off alone.
 // shuttleWave: (age since this shuttle left the hangar, time into the wave, formation?, which shuttle).
 function shuttleWave(inst: number, key: number, lt: number): vec4 {
   const P = 52
@@ -1162,7 +1163,7 @@ function shuttleWave(inst: number, key: number, lt: number): vec4 {
   const i = inst - 3
   const wk = key + w * 7.31
   const form = h1(wk + 0.5) < 0.55 ? 1 : 0
-  const t0 = form > 0.5 ? i * 2.4 : i * 5.5 + h1(wk + i * 1.9) * 4
+  const t0 = form > 0.5 ? i * 2.4 : i * 12 + h1(wk + i * 1.9) * 3
   return vec4(wt - t0, wt, form, i)
 }
 
@@ -1199,7 +1200,7 @@ function shuttleFly(inst: number, key: number, lt: number): vec4 {
     thr = max(thr, smoothstep(-0.5, 1.5, T))
   } else {
     // Each its own way: anywhere but back into the ship.
-    const turn = (h1(key + i * 3.7 + floor((lt - 26) / 52) * 1.3) - 0.5) * 3.2
+    const turn = (h1(key + i * 3.7 + floor((lt - 26) / 52) * 1.3) - 0.5) * 2
     const tgt = ahead + turn
     const k = smoothstep(3, 8, a)
     head = ahead + turn * k
@@ -1236,11 +1237,10 @@ function craftGeo(inst: number, v: vec4, key: number, k: number, lt: number, asp
   if (ty > 15.5 && ty < 16.5 && inst > 2.5 && inst < 6.5 && h1(key + 4.4) < 0.65) {
     // Shuttle traffic leaving the hangar.
     const f = shuttleFly(inst, key, lt)
-    const grow = smoothstep(0, 2.5, shuttleWave(inst, key, lt).x)
     const x = v.x + f.x * v.z
     const y = v.y + f.y * v.z
     const off = abs(x) > asp * 0.5 + 0.05 || abs(y) > 0.55
-    return vec4(x, y, v.z * 0.09 * max(grow, 0.05), f.w > -0.5 && !off ? 1 : 0)
+    return vec4(x, y, v.z * 0.09, f.w > -0.5 && !off ? 1 : 0)
   }
   if (ty > 16.5) {
     // A battle's debris field, at many depths.
