@@ -7,7 +7,7 @@
     if (j > 63) { return 64; }
     uint m = mask.y >> uint(j - 32); return m != 0 ? j + ctz(m) : 64;
   }
-  struct Craft { float3 ex, ey, ez, L, Lo; float2 c, ring; float R, key, pw; int first, n; bool wreck, frag, on; int kind; };  // kind: 0 station 1 probe 2 stage 3 hauler 4 cruiser 5 shuttle 6 scrap
+  struct Craft { float3 ex, ey, ez, L, Lo; float2 c, ring; float R, key, pw, thr; int first, n; bool wreck, frag, on; int kind; };  // kind: 0 station 1 probe 2 stage 3 hauler 4 cruiser 5 shuttle 6 scrap
   struct Solid { float3 c, h; float k, m; float4 e; };
   const device Solid* kit = nullptr;   // the main craft's solids, worked out once a frame
   Solid solid(Craft C, int i) {
@@ -260,7 +260,7 @@
 
   Craft craftOf(float inst) {
     float hgt = max(size.y, 1.0f), asp = size.x / hgt; float4 v = place(asp), sl = slot(); float ty = v.w, key = sl.w; Craft C;
-    float4 geo = craftGeo(inst, v, key, sl.x, sl.y, asp); C.on = ty > 12.5f && geo.w > 0.5f; C.c = geo.xy; C.R = geo.z; C.key = key; C.wreck = C.frag = false; C.kind = 6; C.first = 0; C.n = 3;
+    float4 geo = craftGeo(inst, v, key, sl.x, sl.y, asp); C.on = ty > 12.5f && geo.w > 0.5f; C.c = geo.xy; C.R = geo.z; C.key = key; C.wreck = C.frag = false; C.kind = 6; C.thr = 1; C.first = 0; C.n = 3;
     float3 g; int2 P = 0; float a = fmod(time * 0.12f, TAU); C.ring = float2(cos(a), sin(a));
     if (inst > 1.5f && inst < 2.5f) {
       if (ty < 13.5f) { P = P_STATION; g = stationTurn(key); C.wreck = h1(key + 6.2f) < 0.4f; C.kind = 0; }
@@ -270,7 +270,7 @@
         bool haul = h1(key + 7.7f) < 0.5f; P = haul ? P_HAULER : P_CRUISER; C.kind = haul ? 3 : 4; C.wreck = ty > 16.5f;
         g = C.wreck ? float3(time * 0.012f + key, 0.5f + time * 0.007f, 0.3f) : shipAng(key); if (C.wreck) { C.ring = float2(1, 0); }
       }
-    } else if (ty > 15.5f && ty < 16.5f) { P = P_SHUTTLE; C.kind = 5; g = shipAng(key); }
+    } else if (ty > 15.5f && ty < 16.5f) { P = P_SHUTTLE; C.kind = 5; float4 f = shuttleFly(inst, key, sl.y); g = shuttleAng(f.z); C.thr = max(f.w, 0.0f); }
     else { C.frag = C.wreck = true; C.key = fmod(key, 97.0f) + inst * 7.1f; float w = h1(C.key); g = float3(time * (0.05f + w * 0.12f) + inst, time * 0.03f * h1(C.key + 1) + inst * 2, inst); }
     if (!C.frag) { C.first = P.x; C.n = P.y; }
     C.ex = orient(float3(1, 0, 0), g); C.ey = orient(float3(0, 1, 0), g); C.ez = orient(float3(0, 0, 1), g);
@@ -329,11 +329,11 @@
       for (int j = 0; j < n && !(C.kind < 5 && d.x < 0.3f); j++) {
         float a = TAU * (0.25f + j / 3.0f), q = j & 1 ? 1 : -1; bool side = j > 1;
         float3 e = C.kind == 3 ? float3(-0.965f, 0.07f * cos(a), 0.07f * sin(a)) : C.kind == 4 ? (side ? float3(-0.86f, -0.01f, q * 0.285f) : float3(-0.895f, 0.03f, q * 0.085f)) : float3(-0.86f, 0, 0.12f * q);
-        float r = C.kind == 3 ? 0.042f : C.kind == 4 ? (side ? 0.036f : 0.054f) : 0.13f; float3 s = ov(e, C.ex, C.ey, C.ez); if (d.x < s.x - 0.32f || abs(d.y - s.y) > 0.6f) { continue; } float vis = s.z > zh - 0.06f ? 1 : 0, t, t2;
-        float long_ = C.kind == 5 ? 1.2f : 0.8f, b = beam(d - s.xy, back * long_, r, t), c = beam(d - s.xy, back * long_ * 0.45f, r * 0.45f, t2);
+        float r = C.kind == 3 ? 0.042f : C.kind == 4 ? (side ? 0.036f : 0.054f) : 0.13f; float3 s = ov(e, C.ex, C.ey, C.ez); if (C.kind < 5 && (d.x < s.x - 0.32f || abs(d.y - s.y) > 0.6f)) { continue; } float vis = s.z > zh - 0.06f ? 1 : 0, t, t2;
+        float th = C.kind == 5 ? C.thr : 1.0f; if (th < 0.01f) { continue; } float long_ = C.kind == 5 ? 0.4f + 1.9f * th : 0.8f, b = beam(d - s.xy, back * long_, r, t), c = beam(d - s.xy, back * long_ * 0.45f, r * 0.45f, t2);
         float flick = 0.94f + 0.06f * rn(float3(t * 8 - time * 2.5f, j, 0));
-        g += vis * flick * (ec * b * (1 - t) * (1 - t) * 0.26f + float3(0.85f, 0.94f, 1) * c * (1 - t2) * (1 - t2) * 0.6f);
-        float2 z = d - s.xy; g += vis * ec * (0.35f * exp(-dot(z, z) / (r * r * 3)) + 0.05f * exp(-dot(z, z) / (r * r * 30)) * smoothstep(-0.32f, -0.2f, z.x));
+        g += th * vis * flick * (ec * b * (1 - t) * (1 - t) * 0.26f + float3(0.85f, 0.94f, 1) * c * (1 - t2) * (1 - t2) * 0.6f);
+        float2 z = d - s.xy; g += min(th * 1.5f, 1.0f) * vis * ec * (0.35f * exp(-dot(z, z) / (r * r * 3)) + 0.05f * exp(-dot(z, z) / (r * r * 30)) * (C.kind == 5 ? 0.5f : smoothstep(-0.32f, -0.2f, z.x)));
       }
       if (C.kind == 3) { g += lampAt(d, float3(1.01f, 0, 0), C, zh, w) * blinkOf(0, key) * 1.5f + red * lampAt(d, float3(-0.5f, 0.36f, 0), C, zh, w) * blinkOf(0.4f, key) + red * lampAt(d, float3(-0.5f, 0, 0.45f), C, zh, w) * 0.6f + grn * lampAt(d, float3(-0.5f, 0, -0.45f), C, zh, w) * 0.6f; }
       if (C.kind == 4) { g += lampAt(d, float3(0.98f, 0, 0), C, zh, w) * blinkOf(0, key) * 1.5f + red * lampAt(d, float3(-0.22f, 0.345f, 0.03f), C, zh, w) * blinkOf(0.4f, key) + red * lampAt(d, float3(-0.4f, 0, 0.34f), C, zh, w) * 0.6f + grn * lampAt(d, float3(-0.4f, 0, -0.34f), C, zh, w) * 0.6f; }
@@ -341,7 +341,7 @@
     return g;
   }
   // How much of the screen each craft's tiles cover, in its own size: left, bottom, right, top.
-  static float4 reachOf(Craft C) { return C.kind > 2 && C.kind < 5 && !C.wreck ? float4(-1.15f, -0.72f, 1.95f, 0.72f) : C.kind == 1 ? float4(-1.15f, -1.15f, 1.15f, 1.15f) : float4(-1.2f, -1.2f, 1.2f, 1.2f); }
+  static float4 reachOf(Craft C) { return C.kind == 5 ? float4(-3.2f, -3.2f, 3.2f, 3.2f) : C.kind > 2 && C.kind < 5 && !C.wreck ? float4(-1.15f, -0.72f, 1.95f, 0.72f) : C.kind == 1 ? float4(-1.15f, -1.15f, 1.15f, 1.15f) : float4(-1.2f, -1.2f, 1.2f, 1.2f); }
   float4 paintCraft2(float2 sp, float2 step_, Craft C) {
     if (!C.on) { return 0; }
     float hgt = max(size.y, 1.0f); float2 d = ((sp - size * 0.5f) / hgt - C.c) / C.R, e = step_ / hgt / C.R; float zh = -100; float4 sum = 0;
@@ -360,7 +360,7 @@
       n = max(m, 1);
       sum /= n;
     }
-    float4 b = reachOf(C); float fd = C.kind == 5 ? smoothstep(1.2f, 0.3f, length(d)) : smoothstep(0.0f, 0.2f, min(min(d.x - b.x, b.z - d.x), min(d.y - b.y, b.w - d.y)));
+    float4 b = reachOf(C); float fd = C.kind == 5 ? smoothstep(3.2f, 2.6f, length(d)) : smoothstep(0.0f, 0.2f, min(min(d.x - b.x, b.z - d.x), min(d.y - b.y, b.w - d.y)));
     float3 g = 1 - exp(-1.15f * craftGlow(d, C, zh) * fd);
     return float4(sum.rgb + g * (1 - sum.rgb), sum.a);        // light adds to what's behind it
   }
@@ -390,6 +390,7 @@
     if (all(tile.xy == 0)) {
       bool lit = false;
       if (!C.wreck && C.kind == 0) { lit = lamp(mid, float3(1, 0, 0), C) || lamp(mid, float3(-1, 0, 0), C) || lamp(mid, float3(0, -0.27f, 0.02f), C); }
+      else if (C.kind == 5) { float2 bk = -C.ex.xy * 3; float t = clamp(dot(mid, bk) / max(dot(bk, bk), 1e-4f), 0.0f, 1.0f); lit = (length(mid - bk * t) < 1.4f && C.thr > 0.01f) || length(mid) < 1.2f; }
       else if (!C.wreck && C.kind > 2) { lit = mid.x > 0.5f || length(mid) < 0.55f || lamp(mid, float3(1, 0, 0), C) || lamp(mid, float3(-0.5f, 0.36f, 0), C); }
       hide = hide || !lit;
     }

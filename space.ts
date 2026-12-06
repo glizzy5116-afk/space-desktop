@@ -1151,6 +1151,74 @@ function shipAng(key: number): vec3 {
   return vec3(3.14159 + (h1(key + 2.2) - 0.5) * 0.7, mix(0.15, 0.45, h1(key + 3.3)), (h1(key + 4.4) - 0.5) * 0.3)
 }
 
+// Shuttles leave the starship's hangar in waves, one every 52 s. In some waves the
+// four form up in a diamond below the ship and then fly on ahead of it together;
+// in others each one turns its own way and burns off alone.
+// shuttleWave: (age since this shuttle left the hangar, time into the wave, formation?, which shuttle).
+function shuttleWave(inst: number, key: number, lt: number): vec4 {
+  const P = 52
+  const w = floor((lt - 26) / P)
+  const wt = lt - 26 - w * P
+  const i = inst - 3
+  const wk = key + w * 7.31
+  const form = h1(wk + 0.5) < 0.55 ? 1 : 0
+  const t0 = form > 0.5 ? i * 2.4 : i * 5.5 + h1(wk + i * 1.9) * 4
+  return vec4(wt - t0, wt, form, i)
+}
+
+// Where a shuttle is, from the ship's centre in ship sizes, which way its nose points on
+// screen, and how hard its engines burn (-1: not out).
+function shuttleFly(inst: number, key: number, lt: number): vec4 {
+  const sw = shuttleWave(inst, key, lt)
+  const a = sw.x
+  const i = sw.w
+  const g = shipAng(key)
+  const nose = orient(vec3(1, 0, 0), g)
+  const ahead = atan(nose.y, nose.x + 0.000001)
+  const fw = vec2(normalize(vec2(nose.x, nose.y + 0.000001)))
+  const up = vec2(0 - fw.y, fw.x)
+  const dn = orient(vec3(0, -1, 0), g)
+  const down = vec2(normalize(vec2(dn.x, dn.y - 0.2)))
+  const hv = orient(vec3(0.25, -0.16, 0), g)
+  const mouth = vec2(hv.x, hv.y)
+  // Easing out of the hangar on thrusters, nose still the ship's way.
+  const drift = 0.32 * smoothstep(0, 6, a)
+  let p = vec2(mouth + down * drift)
+  let head = ahead
+  let thr = 0.18 * smoothstep(0, 1, a) * (1 - smoothstep(4, 6, a))
+  if (sw.z > 0.5) {
+    // A diamond: leader, two on its flanks, one behind.
+    const back = i < 0.5 ? 0 : i < 2.5 ? 1 : 2
+    const side = i > 0.5 && i < 1.5 ? 1 : i > 1.5 && i < 2.5 ? -1 : 0
+    const slot = vec2(fw * (0.2 - back * 0.26) + up * side * 0.24)
+    const gather = smoothstep(2, 9, a)
+    const T = sw.y - 15
+    const s = T > 0 ? 0.016 * T * T : 0
+    p = vec2(p + (slot - down * 0.1) * gather + fw * s)
+    thr = max(thr, 0.3 * smoothstep(2, 4, a) * (1 - smoothstep(8, 10, a)))
+    thr = max(thr, smoothstep(-0.5, 1.5, T))
+  } else {
+    // Each its own way: anywhere but back into the ship.
+    const turn = (h1(key + i * 3.7 + floor((lt - 26) / 52) * 1.3) - 0.5) * 3.2
+    const tgt = ahead + turn
+    const k = smoothstep(3, 8, a)
+    head = ahead + turn * k
+    const T = a - 6.5
+    const s = T > 0 ? 0.02 * T * T : 0
+    p = vec2(p + vec2(cos(tgt), sin(tgt)) * s)
+    thr = max(thr, 0.35 * smoothstep(3, 4, a) * (1 - smoothstep(6, 7, a)))
+    thr = max(thr, smoothstep(6, 7.5, a))
+  }
+  return vec4(p, head, a > 0 && a < 48 ? thr : -1)
+}
+
+// A shuttle seen three-quarters on, its nose turned to a screen heading.
+function shuttleAng(head: number): vec3 {
+  const b = vec3(0.55, 0.3, 0)
+  const n = orient(vec3(1, 0, 0), b)
+  return vec3(b.x, b.y, head - atan(n.y, n.x + 0.000001))
+}
+
 // Where each of the twelve quads goes for a craft pass: center, object scale,
 // shown. Quad 2 is the craft; the rest are wreck fragments, shuttles or the
 // debris of a battle.
@@ -1167,13 +1235,12 @@ function craftGeo(inst: number, v: vec4, key: number, k: number, lt: number, asp
   }
   if (ty > 15.5 && ty < 16.5 && inst > 2.5 && inst < 6.5 && h1(key + 4.4) < 0.65) {
     // Shuttle traffic leaving the hangar.
-    const g = shipAng(key)
-    const hv = orient(vec3(0.25, -0.16, 0), g)
-    const f = fract(time / 38 + inst * 0.25 + h1(key))
-    const dir = vec2(normalize(vec2(r.x - 0.5, r.y - 0.75)))
-    const x = v.x + hv.x * v.z + dir.x * f * 3 * v.z
-    const y = v.y + hv.y * v.z + dir.y * f * 3 * v.z
-    return vec4(x, y, v.z * 0.06, f > 0.03 && f < 0.97 ? 1 : 0)
+    const f = shuttleFly(inst, key, lt)
+    const grow = smoothstep(0, 2.5, shuttleWave(inst, key, lt).x)
+    const x = v.x + f.x * v.z
+    const y = v.y + f.y * v.z
+    const off = abs(x) > asp * 0.5 + 0.05 || abs(y) > 0.55
+    return vec4(x, y, v.z * 0.09 * max(grow, 0.05), f.w > -0.5 && !off ? 1 : 0)
   }
   if (ty > 16.5) {
     // A battle's debris field, at many depths.
@@ -1234,7 +1301,7 @@ function craftPaint(s: vec2, hgt: number, inst: number, v: vec4, key: number, k:
   } else if (ty > 15.5 && ty < 16.5) {
     fk = key
     set = vec2(46, 3)
-    g = shipAng(key)
+    g = shuttleAng(shuttleFly(inst, key, lt).z)
     wreck = 0
     frag = 0
     kind = 4
@@ -1427,8 +1494,9 @@ function craftQuad(vertex: number, inst: number) {
   const sl = slot()
   const g = craftGeo(inst, v, sl.w, sl.x, sl.y, asp)
   const ship = v.w > 15.5 && inst > 1.5 && inst < 2.5
-  const hx = g.z * (ship ? 1.45 : 1.2)
-  const hy = g.z * (ship ? 0.8 : 1.2)
+  const shuttle = v.w > 15.5 && v.w < 16.5 && inst > 2.5 && inst < 6.5
+  const hx = g.z * (ship ? 1.45 : shuttle ? 3.2 : 1.2)
+  const hy = g.z * (ship ? 0.8 : shuttle ? 3.2 : 1.2)
   const sx = ship && v.w < 16.5 ? g.z * 0.3 : 0
   const c = CORNER.at(vertex)
   const x = clamp((g.x + sx + (c.x * 2 - 1) * hx) * 2 / asp, -1, 1)
