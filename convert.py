@@ -64,6 +64,53 @@ patch('reach = 1.3\n', 'reach = 1.7\n')
 patch('const micro = 0\n    const surfLit', 'const micro = ty < 0.5 || (ty > 1.5 && ty < 2.5) || (ty > 9.5 && ty < 10.5) ? (n3(vec3(m * 130)) + n3(vec3(m * 310)) * 0.7 - 0.85) * (ty < 0.5 ? 0.07 : 0.14) * (1 - B.b) : 0\n    const surfLit')
 patch('const BANDS = 32', 'const BANDS = 64')
 
+# The black hole, toned down (11 Dec 2026): it looked too well defined for a real one. The shadow's edge
+# is soft, the photon ring faint and blurred, the lensed far side of the disc hugs the shadow instead of haloing it
+# in neat rings, the disc is dimmer, dustier and patchy. Lensing keeps the haze's brightness (only bends it);
+# only stars caught in the lens brighten. The black core is half the shadow, with the bent sky around it.
+src, n = re.subn(r'function hole\(.*?\n\}\n', """function hole(s: vec2, hgt: number, v: vec4, key: number): vec4 {
+  const R = v.z
+  const d = vec2((s - vec2(v.x, v.y)) / R)
+  const rr = max(dot(d, d), 0.0001)
+  const r = sqrt(rr)
+  const thetaE = 1.45
+  const fade = 1 - smoothstep(3.6, 5.6, r)
+  const src = vec2(d * (1 - thetaE * thetaE / rr))
+  const look = vec2(mix(d, src, fade))
+  const pt = vec2((vec2(v.x, v.y) + look * R) * hgt + size * 0.5)
+  const mag = min(abs(1 / max(abs(1 - pow(thetaE / r, 4)), 0.1)), 2.2)
+  const uvh = vec2(pt / size)
+  const mwh = sky.sample(uvh)
+  const haze = vec3(mix(vec3(0.066, 0.018, 0.112), vec3(0.027, 0.01, 0.058), uvh.y) + vec3(mwh.r, mwh.g, mwh.b))
+  let col = vec3(haze + (skyAt(pt) - haze) * mix(1, max(mag, 0.6), fade * 0.85))
+  const shadow = smoothstep(0.36, 0.6, r)
+  col = vec3(col * shadow * shadow)
+  const tilt = 0.17
+  const x = d.x
+  const y = d.y / tilt
+  const rd = length(vec2(x, y))
+  const phi = atan(y, x + 0.000001)
+  const lt = slot().y
+  const beam = pow(clamp(1 - 0.8 * x / max(rd, 0.001), 0.12, 2), 2.6)
+  const hotC = vec3(mix(vec3(0.75, 0.34, 0.13), vec3(0.95, 0.78, 0.6), smoothstep(2.6, 1.3, rd)))
+  const dust = 0.35 + 0.65 * smoothstep(0.3, 0.75, n2(vec2(phi * 3 + lt * 0.3 / pow(max(rd, 0.5), 1.5) + key * 1.7, rd * 0.9 + key)))
+  const pa = atan(d.y, d.x + 0.000001)
+  const arc = (0.55 + 0.45 * n2(vec2(pa * 3 + lt * 0.4 + key, r * 1.5))) * smoothstep(0.92, 1.12, r) * exp(-pow((r - 1.2) / 0.32, 2)) * 0.32
+  col = vec3(col + hotC * arc * pow(abs(d.y) / r, 1.5) * dust)
+  const ring = exp(-pow((r - 0.6) / 0.05, 2)) * 0.12
+  col = vec3(col + vec3(0.9, 0.72, 0.55) * ring * (0.5 + 0.5 * dust))
+  const sp = lt / pow(max(rd, 0.5), 1.5)
+  const wisp = 0.5 + 0.35 * n2(vec2(phi * 6 + sp * 0.5 + key, rd * 1.1)) + 0.25 * n2(vec2(phi * 14 + sp * 0.8, rd * 2.4 + key))
+  const disc = smoothstep(1.1, 1.7, rd) * smoothstep(4.4, 2.0, rd) * pow(1.3 / max(rd, 0.5), 2.2) * wisp * beam
+  const front = y < 0 ? 1 : 0
+  const seen = front > 0.5 ? 1 : smoothstep(0.55, 0.7, r)
+  col = vec3(col + hotC * disc * seen * 0.6 * dust)
+  const a = 1 - smoothstep(5.5, 5.95, r)
+  return vec4(col * a, a)
+}
+""", src, flags=re.S)
+assert n == 1, 'hole'
+
 # Stars come from extra.metal: scattered freely, where the scene's own sit near the middle of grid squares.
 src, n = re.subn(r'function stars\(.*?\n\}\n', '', src, flags=re.S)
 assert n == 1
